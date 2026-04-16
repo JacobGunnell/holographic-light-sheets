@@ -14,7 +14,7 @@
 % of the article 'https://www.nature.com/articles/s41566-023-01188-y'
 
 close all;
-clear all;
+clear;
 clc;
 %% input parameters
 
@@ -31,6 +31,14 @@ lambda0 = 532e-9; %[m] operating wavelength of the laser in free space (visible 
 r0 = 30e-6; % [m] spot size radius of each FW
 delta_x_param = 1; % distance between the FWs in terms of r0. For delta_x_param = 2, delta_x = 2 x r0 
 L = 550e-3; % [m] longitudinal distance of each FW ( = image length in z direction)
+
+pixel_pitch = 8e-6; %[m] side length of each (square) SLM pixel
+slm_w = 1200; %[pixels] dimensions of utilized part of SLM
+slm_h = 1200;
+P0 = 1.8; %[W] power of laser over utilized part of SLM for simulation
+w = 9.6e-3; %[m] beam waist of illuminating Gaussian laser
+eff = 0.5; % efficiency factor (accounts for limited SLM diffraction efficiency and other physical limitations)
+
 
 
 %%
@@ -57,7 +65,7 @@ k = 2*pi/lambda0; %[rad/m] wavenumber of the medium
 fprintf('Wavelength: %f nm\n',lambda*1e9);
 fprintf('Operating frequency: %f THz\n',(w0/(2*pi))*1e-12);
 
-syms kz z rho phi
+syms kz rho phi
 digits(100);
 
 delta_x = delta_x_param*r0;
@@ -71,6 +79,18 @@ step = zp(2)-zp(1);
 x0 = Xmin:delta_x:Xmax;
 y0 = zeros(length(x0));
 
+% Coordinates
+xmin = -pixel_pitch*slm_w/2;
+xmax = pixel_pitch*slm_w/2;
+ymin = -pixel_pitch*slm_h/2;
+ymax = pixel_pitch*slm_h/2;
+x = linspace(xmin, xmax, slm_w);
+y = linspace(ymin, ymax, slm_h);
+[X, Y] = meshgrid(x, y);
+RHO = sqrt(X.^2 + Y.^2);
+PHI = atan2(Y,X);
+
+U1 = sqrt(P0*eff/(pi*w^2)) * exp(-RHO.^2/w^2); % amplitude normalization function (Gaussian illumination)
 
 Qx = 301;
 Qz = 301;
@@ -111,16 +131,18 @@ Psi = 0;
 tic
 for i=1:length(x0)
     aux = sum(u1(i,:).*function_gate(zp-step/2,zp+step/2));
-    [An,in,n] = profile_fw(aux,L,N);
+    [An,in,n] = profile_fw(aux,L,N,k,Q,w);
     rho0 = sqrt(x0(i).^2+y0(i).^2);
     phi0 = atan2(y0(i),x0(i));
     aux = field_fw(An,in,n,L,k,Q,rho0,phi0);
     Psi = Psi + aux; 
 end
-fPsi = matlabFunction(Psi,'vars', [rho phi z]);
+fPsi = matlabFunction(Psi,'vars', [rho phi]);
 
-E2E0 = abs(fPsi(XX,0,ZZ)).^2; % normalized squared amplitude of the field
-                              % in xz plane                                              
+Psi1 = fPsi(RHO, PHI);
+[hol, disc] = pr_macroblock2x2(Psi1, 0.9);
+field_xz = propagate_field_xz(U1.*exp(1j*hol), lambda, pixel_pitch, zz);
+field_filtered = spatial_filter(field_xz, pixel_pitch, 28e3, [0 0]);
 
 % colormap settings (for visualization purposes only)
 rgbValues = spectrumRGB(lambda*1e9);
@@ -129,16 +151,18 @@ cmap = [linspace(0,1,discr_color)'*rgbValues(1) linspace(0,1,discr_color)'*rgbVa
 toc
 %%
 figure
-surf(XX*1e3,ZZ*1e3,E2E0)
+surf(XX*1e3,ZZ*1e3,abs(field_filtered(600:900,:)').^2)
 shading flat
 colormap(cmap)
 colorbar 
+set(gca, 'ColorScale', 'linear')
 xlabel('x (mm)')
 ylabel('z (mm)')
 zlabel('(|E|/E_0)^2')
 title([' (|E|/|E_0|)^2 (x, y = ' num2str(0),' mm, z)']);
 xlim([xx(1)*1e3 xx(end)*1e3])
 ylim([Zmin*1e3 Zmax*1e3])
+clim([0 1e4]);
 set(gca,'FontSize',10,'FontWeight','bold')
 view([-270 90])
 %%
